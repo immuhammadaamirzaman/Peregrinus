@@ -33,16 +33,30 @@ logger = logging.getLogger("datamovers")
 def _assert_secure_config() -> None:
     """Fail closed on insecure secrets — never sign tokens with a known key."""
     secret = settings.jwt_secret_key
-    if not secret or secret == "CHANGE_ME" or len(secret) < 32:
+    if len(secret) < 32 or secret.upper().startswith("CHANGE_ME"):
         raise RuntimeError(
             "JWT_SECRET_KEY is unset, the placeholder, or too short (<32 chars). "
             "Generate one with `python scripts/generate_keys.py` and set it in .env."
         )
 
 
+def _warn_password_reset_config() -> None:
+    if not settings.email_configured:
+        logger.warning(
+            "Email is not set up (SMTP_HOST and MAIL_FROM), so 'Forgot password?' "
+            "can't send links. Admins can create them on the Users page."
+        )
+    if settings.is_production and not settings.frontend_url.startswith("https://"):
+        logger.warning(
+            "FRONTEND_URL is %s: password-reset links should use your public https:// address.",
+            settings.frontend_url,
+        )
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     _assert_secure_config()  # hard-fail before serving any request
+    _warn_password_reset_config()
     # Seed the first admin if the database is reachable + empty.
     try:
         async with AsyncSessionLocal() as session:

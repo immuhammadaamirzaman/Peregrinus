@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeft, Palette, Plus } from 'lucide-react'
 
+import { ChangePasswordForm } from '@/components/ChangePasswordForm'
 import { ThemeSelector } from '@/components/ui/ThemeSelector'
 import { MotionSelector } from '@/components/ui/MotionSelector'
 import { ThemeEditor } from '@/components/ThemeEditor'
@@ -51,7 +52,7 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Customise how DataMovers looks and moves."
+        description="Customise how DataMovers looks and moves, and manage your account."
       />
 
       <div className="space-y-5">
@@ -107,6 +108,18 @@ export function SettingsPage() {
                   <dd className="mt-1 text-sm capitalize text-ink">{user?.role}</dd>
                 </div>
               </dl>
+            </CardBody>
+          </Card>
+        </Reveal>
+
+        <Reveal>
+          <Card>
+            <CardHeader
+              title="Password"
+              description="Changing it signs you out everywhere except here."
+            />
+            <CardBody>
+              <ChangePasswordForm />
             </CardBody>
           </Card>
         </Reveal>

@@ -50,6 +50,7 @@ be approved by an admin under **Users**.
 | Area | Backend endpoints |
 |---|---|
 | Auth | `POST /auth/login` (OAuth2 form), `/auth/register`, `/auth/refresh`, `GET /auth/me` |
+| Passwords | `POST /auth/forgot-password`, `/auth/reset-password`, `/auth/change-password`, `/users/{id}/password-reset-link` (admin) |
 | Connections | CRUD under `/connections` + `POST /test`, `/{id}/test`, `/{id}/tables`, `/{id}/columns` |
 | Migrations | CRUD under `/migrations` + `/{id}/start`, `/{id}/cancel`, `/{id}/logs`, `/{id}/stream` (SSE) |
 | Users (admin) | `/users` + `PATCH /{id}/role`, `/{id}/status` |

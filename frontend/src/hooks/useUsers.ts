@@ -26,6 +26,12 @@ export function useSetUserStatus() {
   })
 }
 
+export function useCreateResetLink() {
+  return useMutation({
+    mutationFn: (id: string) => usersApi.createResetLink(id),
+  })
+}
+
 export function useDeleteUser() {
   const qc = useQueryClient()
   return useMutation({

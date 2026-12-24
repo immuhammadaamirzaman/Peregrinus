@@ -7,6 +7,7 @@ import { CheckCircle2 } from 'lucide-react'
 
 import { useAuth } from '@/auth/AuthContext'
 import { getApiErrorMessage } from '@/lib/api'
+import { confirmPassword, NEW_PASSWORD_HINT, newPassword } from '@/lib/password'
 import { Alert } from '@/components/ui/Alert'
 import { Button } from '@/components/ui/Button'
 import { Field } from '@/components/ui/Field'
@@ -17,11 +18,8 @@ const schema = z
   .object({
     full_name: z.string().max(255).optional(),
     email: z.string().min(1, 'Email is required').email('Enter a valid email'),
-    password: z
-      .string()
-      .min(12, 'Password must be at least 12 characters')
-      .max(128),
-    confirm: z.string().min(1, 'Please confirm your password'),
+    password: newPassword,
+    confirm: confirmPassword,
   })
   .refine((d) => d.password === d.confirm, {
     message: 'Passwords do not match',
@@ -115,7 +113,7 @@ export function RegisterPage() {
           label="Password"
           htmlFor="password"
           error={errors.password?.message}
-          hint="At least 12 characters."
+          hint={NEW_PASSWORD_HINT}
           required
         >
           <Input

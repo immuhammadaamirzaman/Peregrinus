@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.exceptions import AuthenticationError, PermissionDeniedError
-from app.core.security import TokenError, decode_token
-from app.database import get_db
+from app.core.security import TokenError, decode_token, issued_under_current_password
+from app.database import DbSession
 from app.models.enums import Role, UserStatus
 from app.models.user import User
 
@@ -22,7 +22,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.api_v1_prefix}/auth/lo
 
 async def get_current_user(
     token: str = Depends(oauth2_scheme),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
 ) -> User:
     """Resolve the authenticated user from a Bearer *access* token."""
     try:
@@ -34,6 +34,8 @@ async def get_current_user(
     user = await db.get(User, user_id)
     if user is None:
         raise AuthenticationError("User no longer exists.")
+    if not issued_under_current_password(payload, user.hashed_password):
+        raise AuthenticationError("Your session has ended. Please sign in again.")
     if user.status != UserStatus.APPROVED:
         raise AuthenticationError("Account is not approved for access.")
     return user

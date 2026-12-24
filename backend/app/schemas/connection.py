@@ -10,7 +10,6 @@ import re
 import uuid
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -41,17 +40,16 @@ _ALLOWED_EXTRA_PARAMS: dict[DBType, set[str]] = {
 # interpolated into SQL as identifiers — so they get the same strict alphabet
 # as a table name rather than being quoted.
 _SNOWFLAKE_IDENT_PARAMS = ("warehouse", "schema", "role")
-_SNOWFLAKE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_SNOWFLAKE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*\Z")
 
 
 def _uri_has_credentials(uri: str) -> bool:
-    """True if a connection URI embeds a username or password in its authority."""
-    try:
-        parts = urlsplit(uri)
-    except ValueError:
-        # Malformed URIs are surfaced downstream (netguard); don't mask them.
-        return False
-    return bool(parts.username or parts.password)
+    """True if a connection URI embeds a username or password.
+
+    Any ``@`` counts. Parsing first would miss malformed URIs such as
+    ``mongodb://u#:secret@host``, which would then be stored in plain text.
+    """
+    return "@" in uri
 
 
 def check_no_uri_credentials(extra_params: dict[str, Any]) -> None:

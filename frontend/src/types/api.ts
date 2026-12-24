@@ -49,6 +49,11 @@ export interface RegisterRequest {
 }
 
 // ── Users ───────────────────────────────────────────────────────────
+export interface PasswordResetLink {
+  url: string
+  expires_at: string
+}
+
 export interface UserPreferences {
   /** Active theme name (built-in or custom). */
   theme?: string

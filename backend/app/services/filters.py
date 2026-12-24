@@ -18,7 +18,7 @@ from typing import Any
 
 from app.models.enums import DBType
 
-SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*$")
+SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_$.]*\Z")
 
 # Comparison operators → SQL / Mongo.
 _SQL_CMP = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "like": "LIKE"}
@@ -54,13 +54,20 @@ def _like_to_safe_regex(value: Any) -> str:
 
 def _column(raw: str) -> str:
     if not SAFE_IDENT.match(raw):
-        raise ValueError(f"Invalid filter column identifier: {raw!r}")
+        raise ValueError(f"Unsupported table or column name: {raw!r}")
     return raw
 
 
-def _quote(column: str, db_type: DBType) -> str:
-    col = _column(column)
-    if db_type == DBType.MYSQL:
+def quote_identifier(name: str, db_type: DBType) -> str:
+    """Validate one identifier and quote it for ``db_type``.
+
+    Quoting keeps mixed-case (``"userId"``) and reserved (``"order"``) names
+    working. SQLite uses backticks because it silently reads a double-quoted
+    name that matches no column as a *string literal*, which would copy the
+    column's name into every row instead of failing.
+    """
+    col = _column(name)
+    if db_type in (DBType.MYSQL, DBType.SQLITE):
         return f"`{col}`"
     if db_type == DBType.SNOWFLAKE:
         # Unquoted on purpose: Snowflake folds unquoted identifiers to upper
@@ -82,7 +89,7 @@ def _render_sql(conditions: list[dict], db_type: DBType, placeholder: str) -> tu
         op = cond.get("op", "eq")
         if op not in VALID_OPS:
             raise ValueError(f"Unsupported filter operator: {op!r}")
-        quoted = _quote(cond["column"], db_type)
+        quoted = quote_identifier(cond["column"], db_type)
         if op in _SQL_LIST:
             values = _as_list(cond.get("value"))
             if not values:

@@ -24,7 +24,7 @@ import ipaddress
 import re
 import socket
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote
 
 from app.config import settings
 from app.core.exceptions import ConnectionTestError
@@ -34,11 +34,21 @@ from app.core.exceptions import ConnectionTestError
 # real destination.
 SNOWFLAKE_DOMAIN = ".snowflakecomputing.com"
 
+# The only Mongo URI shape accepted: plain ``host[:port]`` entries, then an
+# optional database and options. Drivers and ``urlsplit`` disagree about where
+# the host starts in e.g. ``mongodb://good.com#@10.0.0.5``, so anything unusual
+# is refused rather than interpreted.
+_MONGO_HOST = r"(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?"
+_MONGO_URI_RE = re.compile(
+    rf"mongodb://(?P<hosts>{_MONGO_HOST}(?:,{_MONGO_HOST})*)"
+    r"(?:/[^/?#@\\\s]*)?(?:\?(?P<options>[^#@\\\s]*))?"
+)
+
 # Account identifiers are ``<orgname>-<acctname>`` (preferred) or a legacy
 # locator optionally suffixed with a region and/or ``.privatelink`` — e.g.
 # ``myorg-acct123``, ``xy12345.eu-central-1``, ``xy12345.us-east-1.privatelink``.
 # Anything outside this alphabet cannot smuggle a different host or a URL.
-_SNOWFLAKE_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$")
+_SNOWFLAKE_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\Z")
 
 
 def _check_ip(ip_str: str, *, allow_private: bool) -> None:
@@ -132,24 +142,32 @@ def validate_mongo_uri(uri: str) -> None:
     attacker-chosen domain (DNS out-of-band channel) and expands to hosts we
     cannot pre-validate. Use an explicit ``mongodb://host:port`` instead.
     """
-    parts = urlsplit(uri)
-    if parts.scheme != "mongodb":
+    if not uri.startswith("mongodb://"):
         raise ConnectionTestError(
             "Only 'mongodb://' connection URIs are permitted "
             "('mongodb+srv://' is not allowed)."
         )
-    if parts.username or parts.password:
+    if "@" in uri:
         # Defence in depth: the schema layer rejects credentialed URIs on input,
         # but a legacy/stored URI must never be dialled with an embedded secret.
         raise ConnectionTestError(
             "Credentials must not be embedded in the Mongo URI; set the "
             "connection's username and password fields instead."
         )
-    hosts = parts.netloc.rsplit("@", 1)[-1]  # strip user:pass@ if present
-    for hostport in hosts.split(","):
-        host = hostport.rsplit(":", 1)[0].strip("[]")  # drop port, IPv6 brackets
-        if host:
-            validate_outbound_host(host)
+    match = _MONGO_URI_RE.fullmatch(uri)
+    if match is None:
+        raise ConnectionTestError(
+            "Invalid Mongo URI. Use 'mongodb://host:port[,host:port]/?option=value'."
+        )
+    for option in re.split("[&;]", match["options"] or ""):  # drivers accept both
+        # File options would open any path on this server, bypassing
+        # safe_cert_path; mechanism properties can call other endpoints.
+        name = unquote(option.partition("=")[0]).lower()
+        if name.endswith("file") or name == "authmechanismproperties":
+            raise ConnectionTestError(f"The Mongo URI option {name!r} is not permitted.")
+    for hostport in match["hosts"].split(","):
+        host = re.sub(r":\d+$", "", hostport).strip("[]")  # drop port, IPv6 brackets
+        validate_outbound_host(host)
 
 
 def validate_snowflake_account(account: str | None) -> str:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import ssl
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ CONNECT_TIMEOUT_SECONDS = 5
 # handshake would spuriously time out valid accounts.
 SNOWFLAKE_LOGIN_TIMEOUT_SECONDS = 20
 MONGO_SAMPLE_SIZE = 100  # documents sampled to infer collection fields
+DEFAULT_POSTGRES_SCHEMA = "public"
 
 # Snowflake is deliberately absent: it is reached over HTTPS/443 at an endpoint
 # the driver derives from the account identifier, never a user-chosen port.
@@ -37,7 +39,7 @@ DEFAULT_PORTS: dict[DBType, int] = {
 }
 
 # Conservative identifier guard for table/collection names we interpolate.
-_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*\Z")
 
 
 @dataclass
@@ -92,15 +94,30 @@ def _connect_postgres(rc: ResolvedConnection):
     return psycopg2.connect(**kwargs)
 
 
+def _mysql_ssl_context(rc: ResolvedConnection) -> ssl.SSLContext | None:
+    """TLS settings for ``rc.ssl_mode``; ``None`` leaves TLS optional.
+
+    PyMySQL only *requires* TLS when given real settings: an empty dict counts
+    as unset, and it then logs in unencrypted if the server offers no TLS.
+    """
+    if rc.ssl_mode == SSLMode.DISABLE:
+        return None
+    ca = rc.extra_params.get("ssl_ca")
+    context = ssl.create_default_context(cafile=netguard.safe_cert_path(ca) if ca else None)
+    # MySQL's auto-generated certificates fail the strict check that Python
+    # 3.13 enables by default. The chain itself is still verified.
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    if rc.ssl_mode != SSLMode.VERIFY_FULL:
+        context.check_hostname = False
+    if rc.ssl_mode == SSLMode.REQUIRE and not ca:
+        context.verify_mode = ssl.CERT_NONE  # encrypted, but the server is not verified
+    return context
+
+
 def _connect_mysql(rc: ResolvedConnection):
     import pymysql
 
     netguard.validate_outbound_host(rc.host)
-    ssl_arg: dict[str, Any] | None = None
-    if rc.ssl_mode != SSLMode.DISABLE:
-        ssl_arg = {}
-        if ca := rc.extra_params.get("ssl_ca"):
-            ssl_arg["ca"] = netguard.safe_cert_path(ca)
     return pymysql.connect(
         host=rc.host,
         port=rc.effective_port,
@@ -109,7 +126,7 @@ def _connect_mysql(rc: ResolvedConnection):
         password=rc.password or "",
         connect_timeout=CONNECT_TIMEOUT_SECONDS,
         read_timeout=30,
-        ssl=ssl_arg,
+        ssl=_mysql_ssl_context(rc),
         cursorclass=pymysql.cursors.Cursor,
     )
 
@@ -120,6 +137,24 @@ def _connect_sqlite(rc: ResolvedConnection):
     return sqlite3.connect(
         netguard.safe_sqlite_path(rc.database), timeout=CONNECT_TIMEOUT_SECONDS
     )
+
+
+def postgres_schema(rc: ResolvedConnection) -> str:
+    """The Postgres schema this connection addresses (validated identifier).
+
+    Every statement and engine config must use this. Relying on the server's
+    ``search_path`` would read or write a same-named table in another schema.
+    """
+    schema = rc.extra_params.get("schema") or DEFAULT_POSTGRES_SCHEMA
+    if not isinstance(schema, str) or not _IDENTIFIER_RE.match(schema):
+        raise ConnectionTestError(f"Unsafe or invalid Postgres schema name: {schema!r}")
+    return schema
+
+
+def table_schema(rc: ResolvedConnection) -> str | None:
+    """Schema that must qualify table names, or ``None`` when the engine has no
+    such level or (Snowflake) takes the schema from its DSN."""
+    return postgres_schema(rc) if rc.db_type == DBType.POSTGRES else None
 
 
 def snowflake_schema(rc: ResolvedConnection) -> str:
@@ -238,7 +273,7 @@ def list_tables(rc: ResolvedConnection) -> list[str]:
     _require_supported(rc)
     try:
         if rc.db_type == DBType.POSTGRES:
-            schema = rc.extra_params.get("schema", "public")
+            schema = postgres_schema(rc)
             with closing(_connect_postgres(rc)) as conn, closing(conn.cursor()) as cur:
                 cur.execute(
                     "SELECT table_name FROM information_schema.tables "
@@ -341,7 +376,7 @@ def count_rows(rc: ResolvedConnection, table: str, conditions: list[dict] | None
         if rc.db_type == DBType.MYSQL:
             quoted, connect = f"`{ident}`", _connect_mysql
         elif rc.db_type == DBType.POSTGRES:
-            quoted, connect = f'"{ident}"', _connect_postgres
+            quoted, connect = f'"{postgres_schema(rc)}"."{ident}"', _connect_postgres
         elif rc.db_type == DBType.SNOWFLAKE:
             # Left unquoted on purpose: Snowflake folds unquoted identifiers to
             # upper case, which is how discovery reports them and how the
@@ -379,7 +414,7 @@ def table_exists(rc: ResolvedConnection, table: str) -> bool:
 
         ident = _safe_identifier(table)
         if rc.db_type == DBType.POSTGRES:
-            schema = rc.extra_params.get("schema", "public")
+            schema = postgres_schema(rc)
             with closing(_connect_postgres(rc)) as conn, closing(conn.cursor()) as cur:
                 cur.execute(
                     "SELECT 1 FROM information_schema.tables "
@@ -448,7 +483,7 @@ def execute_ddl(rc: ResolvedConnection, statement: str) -> None:
 
 # ── SQL column introspection ─────────────────────────────────────
 def _postgres_columns(rc: ResolvedConnection, table: str) -> list[ColumnInfo]:
-    schema = rc.extra_params.get("schema", "public")
+    schema = postgres_schema(rc)
     with closing(_connect_postgres(rc)) as conn, closing(conn.cursor()) as cur:
         cur.execute(
             """

@@ -41,9 +41,28 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 // ── Response: refresh-once on 401 ───────────────────────────────────
 type RetriableConfig = AxiosRequestConfig & { _retry?: boolean }
 
-// A single shared refresh promise prevents a stampede when many requests
-// 401 at the same moment.
+// The backend rotates the refresh cookie on every use and treats a second use
+// of the same cookie as theft, revoking the session. So at most one refresh may
+// be in flight: callers in this tab share one promise, and tabs take turns.
 let refreshing: Promise<string | null> | null = null
+
+/**
+ * Exchange the refresh cookie for a new access token, or `null` if the session
+ * is gone. The only place allowed to call `/auth/refresh`.
+ */
+export function refreshAccessToken(): Promise<string | null> {
+  refreshing ??= withTabLock(runRefresh).finally(() => {
+    refreshing = null
+  })
+  return refreshing
+}
+
+function withTabLock<T>(task: () => Promise<T>): Promise<T> {
+  // Web Locks only exist on HTTPS and localhost; elsewhere just run the task.
+  return navigator.locks
+    ? navigator.locks.request('dm-auth-refresh', task)
+    : task()
+}
 
 async function runRefresh(): Promise<string | null> {
   try {
@@ -76,10 +95,13 @@ api.interceptors.response.use(
 
     if (status === 401 && original && !original._retry && !isAuthEndpoint) {
       original._retry = true
-      refreshing = refreshing ?? runRefresh()
-      const newToken = await refreshing.finally(() => {
-        refreshing = null
-      })
+      // Another request may have refreshed while this one was in flight; its
+      // token is already good, so don't spend the cookie again.
+      const current = tokenStore.getAccess()
+      const newToken =
+        current && original.headers?.Authorization !== `Bearer ${current}`
+          ? current
+          : await refreshAccessToken()
 
       if (newToken) {
         original.headers = {

@@ -7,9 +7,10 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 
 import { authApi } from '@/api/auth'
-import { AUTH_LOGOUT_EVENT } from '@/lib/api'
+import { AUTH_LOGOUT_EVENT, refreshAccessToken } from '@/lib/api'
 import { tokenStore } from '@/lib/tokens'
 import type { RegisterRequest, Role, UserRead } from '@/types/api'
 
@@ -26,6 +27,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<UserRead>
   register: (payload: RegisterRequest) => Promise<UserRead>
   logout: () => void
+  /** Change your own password. This session continues; all others end. */
+  changePassword: (current: string, next: string) => Promise<void>
   /** Re-fetch /auth/me (e.g. after a self-service change). */
   refreshUser: () => Promise<void>
 }
@@ -35,6 +38,7 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserRead | null>(null)
   const [status, setStatus] = useState<AuthStatus>('loading')
+  const queryClient = useQueryClient()
 
   const applyUser = useCallback((u: UserRead | null) => {
     setUser(u)
@@ -47,10 +51,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false
     ;(async () => {
       try {
-        const token = await authApi.refresh()
+        const token = await refreshAccessToken()
         if (cancelled) return
-        tokenStore.setAccess(token.access_token)
-        const me = await authApi.me()
+        const me = token ? await authApi.me() : null
         if (!cancelled) applyUser(me)
       } catch {
         if (!cancelled) {
@@ -70,6 +73,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.addEventListener(AUTH_LOGOUT_EVENT, onLogout)
     return () => window.removeEventListener(AUTH_LOGOUT_EVENT, onLogout)
   }, [applyUser])
+
+  // Drop everything fetched for the previous user, however the session ended.
+  // In an effect so the signed-in pages have unmounted and cannot refetch.
+  useEffect(() => {
+    if (status === 'unauthenticated') queryClient.clear()
+  }, [status, queryClient])
 
   const login = useCallback(
     async (email: string, password: string) => {
@@ -94,6 +103,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     applyUser(null)
   }, [applyUser])
 
+  const changePassword = useCallback(async (current: string, next: string) => {
+    const token = await authApi.changePassword(current, next)
+    tokenStore.setAccess(token.access_token)
+  }, [])
+
   const refreshUser = useCallback(async () => {
     const me = await authApi.me()
     applyUser(me)
@@ -110,9 +124,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       logout,
+      changePassword,
       refreshUser,
     }),
-    [user, status, login, register, logout, refreshUser],
+    [user, status, login, register, logout, changePassword, refreshUser],
   )
 
   return <AuthContext value={value}>{children}</AuthContext>

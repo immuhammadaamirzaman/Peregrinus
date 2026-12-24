@@ -32,5 +32,12 @@ class UserRoleUpdate(BaseModel):
     role: Role
 
 
+class PasswordResetLink(BaseModel):
+    """A one-time link for an admin to pass on to the user."""
+
+    url: str
+    expires_at: datetime
+
+
 class UserStatusUpdate(BaseModel):
     status: UserStatus

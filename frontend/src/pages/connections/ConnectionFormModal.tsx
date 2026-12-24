@@ -553,7 +553,7 @@ export function ConnectionFormModal({ open, onClose, connection }: Props) {
               <Field
                 htmlFor="extra_params"
                 error={errors.extra_params?.message}
-                hint='e.g. {"uri": "mongodb+srv://…"} or {"sslrootcert": "/path/ca.pem"}'
+                hint='e.g. {"uri": "mongodb://host1,host2/?replicaSet=rs0"} or {"sslrootcert": "ca.pem"}'
               >
                 <Textarea
                   id="extra_params"

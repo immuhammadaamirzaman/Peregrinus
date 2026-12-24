@@ -9,6 +9,7 @@ import {
 } from 'react'
 
 import { authApi } from '@/api/auth'
+import { useAuth } from '@/auth/AuthContext'
 import {
   DEFAULT_MOTION,
   isMotionPreference,
@@ -66,6 +67,7 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth()
   // Initialised lazily from localStorage so the very first render already has
   // the right values. The previous implementation defaulted to 'light' and
   // withheld children until an effect ran, which cost a blank frame and then a
@@ -144,45 +146,37 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Pull the authoritative preferences from the server once, if signed in.
+  // Apply the server's preferences whenever someone signs in. They come from
+  // the user AuthProvider already loaded: a separate /auth/me here would 401 on
+  // page load and spend the refresh cookie a second time.
   useEffect(() => {
-    let cancelled = false
+    if (!user) return // signed out: the local values are correct
+    const prefs = user.preferences ?? {}
 
-    authApi
-      .me()
-      .then((user) => {
-        if (cancelled) return
-        const prefs = user.preferences ?? {}
-
-        // Custom themes live server-side so they follow the user across
-        // browsers; mirror them into localStorage where getAllThemes() looks.
-        if (prefs.customThemes) {
-          safeSet(LS_CUSTOM_KEY, JSON.stringify(prefs.customThemes))
-          reloadThemes()
-        }
-
-        const serverTheme = prefs.theme as ThemeName | undefined
-        if (serverTheme && getThemeByName(serverTheme)) {
-          setThemeState(serverTheme)
-          applyThemeToDom(serverTheme)
-          safeSet(LS_THEME_KEY, serverTheme)
-        }
-
-        if (isMotionPreference(prefs.motion)) {
-          setMotionState(prefs.motion)
-          applyMotionToDom(prefs.motion)
-          safeSet(LS_MOTION_KEY, prefs.motion)
-        }
-      })
-      .catch(() => {
-        // Not authenticated — the local values are correct.
-      })
-
-    return () => {
-      cancelled = true
+    // Custom themes live server-side so they follow the user across
+    // browsers; mirror them into localStorage where getAllThemes() looks.
+    if (prefs.customThemes) {
+      safeSet(LS_CUSTOM_KEY, JSON.stringify(prefs.customThemes))
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- also writes the DOM and localStorage
+      reloadThemes()
     }
+
+    const serverTheme = prefs.theme as ThemeName | undefined
+    if (serverTheme && getThemeByName(serverTheme)) {
+      setThemeState(serverTheme)
+      applyThemeToDom(serverTheme)
+      safeSet(LS_THEME_KEY, serverTheme)
+    }
+
+    if (isMotionPreference(prefs.motion)) {
+      setMotionState(prefs.motion)
+      applyMotionToDom(prefs.motion)
+      safeSet(LS_MOTION_KEY, prefs.motion)
+    }
+    // Keyed on the id: re-applying on every user object change could undo a
+    // theme picked since.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [user?.id])
 
   // Clear pending timers on unmount so a debounced write can't fire into a
   // torn-down tree.

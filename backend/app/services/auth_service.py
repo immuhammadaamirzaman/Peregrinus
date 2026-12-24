@@ -1,26 +1,33 @@
-"""Authentication: registration, login, token refresh, admin bootstrap."""
+"""Authentication: registration, login, token refresh, passwords, admin bootstrap."""
 
 from __future__ import annotations
 
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.exceptions import AuthenticationError, ConflictError
+from app.core.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    InvalidResetLinkError,
+    ValidationError,
+)
 from app.core.security import (
     MIN_PASSWORD_LENGTH,
     TokenError,
     create_access_token,
     create_refresh_token,
+    create_reset_token,
     decode_token,
     hash_password,
     is_acceptable_password,
+    issued_under_current_password,
     refresh_token_lifetime,
     verify_password,
 )
@@ -67,8 +74,8 @@ async def _issue_session(
     )
     await db.flush()
     return IssuedTokens(
-        access_token=create_access_token(user.id, user.role.value),
-        refresh_token=create_refresh_token(user.id, user.role.value, jti),
+        access_token=create_access_token(user.id, user.hashed_password),
+        refresh_token=create_refresh_token(user.id, user.hashed_password, jti),
     )
 
 
@@ -97,7 +104,7 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> IssuedTok
     user = await get_user_by_email(db, email)
     # Verify off the event loop (bcrypt is CPU-bound, ~100-300ms).
     password_ok = await run_in_threadpool(
-        verify_password, password, user.hashed_password if user else ""
+        verify_password, password, user.hashed_password if user else None
     )
     if user is None or not password_ok:
         raise AuthenticationError("Incorrect email or password.")
@@ -141,6 +148,8 @@ async def refresh_tokens(db: AsyncSession, refresh_token: str) -> IssuedTokens:
     user = await db.get(User, user_id)
     if user is None or user.status != UserStatus.APPROVED:
         raise AuthenticationError("Account is not active.")
+    if not issued_under_current_password(payload, user.hashed_password):
+        raise AuthenticationError("Your session has ended. Please sign in again.")
 
     row.revoked = True  # rotate: invalidate the presented token
     return await _issue_session(db, user, family_id=row.family_id)
@@ -159,6 +168,54 @@ async def logout(db: AsyncSession, refresh_token: str | None) -> None:
     row = await db.scalar(select(RefreshToken).where(RefreshToken.jti == jti))
     if row is not None:
         await _revoke_family(db, row.family_id)
+
+
+# ── Passwords ────────────────────────────────────────────────────
+def build_reset_link(user: User, lifetime: timedelta) -> str:
+    """A one-time link that lets whoever opens it choose the user's password."""
+    token = create_reset_token(user.id, user.hashed_password, lifetime)
+    # After the "#", so the token is never sent to (or logged by) a web server.
+    return f"{settings.frontend_url.rstrip('/')}/reset-password#token={token}"
+
+
+async def reset_password(db: AsyncSession, token: str, new_password: str) -> User:
+    """Set a new password using a reset link."""
+    try:
+        payload = decode_token(token, expected_type="reset")
+        user_id = uuid.UUID(payload["sub"])
+    except (TokenError, KeyError, ValueError) as exc:
+        raise InvalidResetLinkError() from exc
+
+    # Locked, so that two requests cannot both use the same link.
+    user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if (
+        user is None
+        or not user.can_login
+        or not issued_under_current_password(payload, user.hashed_password)
+    ):
+        raise InvalidResetLinkError()
+
+    user.hashed_password = await run_in_threadpool(hash_password, new_password)
+    logger.info("Password reset by link: %s", user.email)
+    return user
+
+
+async def change_password(
+    db: AsyncSession, user: User, current_password: str, new_password: str
+) -> IssuedTokens:
+    """Change a signed-in user's password. Every session ends, so the caller
+    gets a new one."""
+    # Re-read under a lock: a reset may have replaced the password meanwhile.
+    await db.refresh(user, with_for_update=True)
+    if not await run_in_threadpool(verify_password, current_password, user.hashed_password):
+        # Not a 401, which the SPA would treat as an expired session.
+        raise ValidationError("Your current password is incorrect.")
+    if new_password == current_password:
+        raise ValidationError("Your new password must be different from the current one.")
+
+    user.hashed_password = await run_in_threadpool(hash_password, new_password)
+    logger.info("Password changed: %s", user.email)
+    return await _issue_session(db, user)
 
 
 async def bootstrap_first_admin(db: AsyncSession) -> None:

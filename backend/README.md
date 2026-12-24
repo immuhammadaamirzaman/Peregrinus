@@ -56,13 +56,38 @@ copy .env.example .env
 .\.venv\Scripts\celery.exe -A app.worker.celery_app worker --pool=solo --loglevel=info
 ```
 
+### Tests
+
+No database, Redis or engine binary needed:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
 API docs: <http://localhost:8000/docs> · Health: <http://localhost:8000/health>
 
 ## First login
 
 On first startup (with an empty `users` table) the app seeds an admin from
 `FIRST_ADMIN_EMAIL` / `FIRST_ADMIN_PASSWORD`. Log in via `POST /api/v1/auth/login`
-(OAuth2 form: `username` = email). **Change this password immediately.**
+(OAuth2 form: `username` = email). **Change this password immediately**, in the
+app under *Settings → Password*.
+
+## Passwords
+
+* **Change** — *Settings → Password* (`POST /api/v1/auth/change-password`).
+* **Forgot, by email** — *Forgot password?* on the sign-in page. Needs
+  `SMTP_HOST`, `MAIL_FROM` and `FRONTEND_URL` in `.env`; see `.env.example`.
+* **Forgot, without email** — an admin opens *Users*, clicks the key icon next to
+  the account and passes the link on.
+* **No admin can sign in** — on the server, from `backend/`:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m scripts.password_reset_link admin@example.com
+  ```
+
+Links work once and only for approved accounts. Emailed and command-line links
+last 30 minutes, admin links 24 hours. A new password ends every existing session.
 
 ## Roles
 
@@ -79,7 +104,13 @@ admin approval (`PATCH /api/v1/users/{id}/status` → `approved`) before they ca
 
 * **Credentials at rest** — DB passwords are Fernet-encrypted (`ENCRYPTION_KEY`); never returned by the API.
 * **Credentials in transit** — per-connection `ssl_mode` (Postgres `sslmode`, MySQL TLS, Mongo TLS).
+  Every mode except `disable` refuses a server without TLS. For MySQL, a private CA (`ssl_ca`) works for *Test connection* but
+  not for the copy itself, because the engine can only verify against the system's trusted CAs.
+* **MongoDB URIs** — only `mongodb://host[:port][,host…]/?options`. Credentials and options that open files on the server
+  (such as `tlsCAFile`) are refused.
 * **No secrets on disk** — generated Redpanda Connect YAML references `${DM_SOURCE_DSN}`/`${DM_TARGET_DSN}`; the real DSNs are injected as subprocess env vars and the temp config is deleted immediately after each run.
+* **Password reset** — links are signed tokens tied to the current password, so using one voids it and any others. The
+  response to *Forgot password?* is the same whether or not the account exists.
 * **JWT** — short-lived access tokens (15 min) + refresh tokens (7 days), HS256.
 
 ## Phase 1 scope & limitations
@@ -114,5 +145,6 @@ app/
   routers/             thin HTTP controllers + SSE
   worker/              Celery app + the migration task
 alembic/               migrations
+tests/                 unit tests
 scripts/               bootstrap_db.sql, generate_keys.py
 ```

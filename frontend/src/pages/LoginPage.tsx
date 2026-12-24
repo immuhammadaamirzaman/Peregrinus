@@ -91,6 +91,15 @@ export function LoginPage() {
           />
         </Field>
 
+        <div className="text-right text-sm">
+          <Link
+            to="/forgot-password"
+            className="font-medium text-brand-600 transition-colors duration-(--motion-fast) hover:text-brand-700"
+          >
+            Forgot password?
+          </Link>
+        </div>
+
         <Button type="submit" className="w-full" loading={isSubmitting}>
           Sign in
         </Button>

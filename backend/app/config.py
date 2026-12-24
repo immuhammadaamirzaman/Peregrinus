@@ -8,6 +8,7 @@ components so operators never have to hand-write driver strings.
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,6 +74,21 @@ class Settings(BaseSettings):
     first_admin_email: str = "admin@datamovers.dev"
     first_admin_password: str = ""
 
+    # ── Password reset ───────────────────────────────────────────
+    # Where users open the app. Reset links are built from this, never from the
+    # request's Host header, which a caller could set to their own site.
+    frontend_url: str = "http://localhost:5173"
+    password_reset_expire_minutes: int = 30  # links sent by email
+    admin_reset_link_expire_hours: int = 24  # links an admin passes on by hand
+
+    # ── Email (SMTP). Optional: without it, admins create reset links ──
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: str = ""
+    mail_from: str = ""
+
     # ── CORS (stored as comma-separated string in env) ───────────
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
 
@@ -88,6 +104,11 @@ class Settings(BaseSettings):
     # shared limit across multiple API workers.
     rate_limit_storage_uri: str = "memory://"
     rate_limit_auth: str = "5/minute"
+    # Every page load refreshes once, so this must allow normal reloading. It
+    # guards a signed random token rather than a guessable password.
+    rate_limit_refresh: str = "30/minute"
+    # Reset emails per account, so nobody can flood someone else's inbox.
+    rate_limit_reset_email: str = "3/hour"
     # Limit for sensitive, resource-heavy authenticated actions: live
     # connection tests (which dial outbound) and starting a migration.
     rate_limit_sensitive: str = "20/minute"
@@ -118,6 +139,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment.lower() == "production"
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.smtp_host and self.mail_from)
 
     @property
     def effective_allow_private_hosts(self) -> bool:

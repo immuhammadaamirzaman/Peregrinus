@@ -31,7 +31,7 @@ from app.models.enums import DBType
 from app.schemas.connection import ColumnInfo
 
 # Column / table identifier guard for names we interpolate into DDL.
-_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*\Z")
 
 
 class Canonical(StrEnum):
@@ -337,9 +337,15 @@ def plan_target_columns(
 
 
 def build_create_table_sql(
-    target_db_type: DBType, table: str, columns: list[TargetColumnDef]
+    target_db_type: DBType,
+    table: str,
+    columns: list[TargetColumnDef],
+    schema: str | None = None,
 ) -> str:
-    """Build a ``CREATE TABLE IF NOT EXISTS`` statement for a SQL target."""
+    """Build a ``CREATE TABLE IF NOT EXISTS`` statement for a SQL target.
+
+    ``schema`` qualifies the table name (see ``schema_discovery.table_schema``).
+    """
     render = _RENDER.get(target_db_type)
     if render is None:
         raise ValueError(f"Cannot generate DDL for target type: {target_db_type}")
@@ -347,6 +353,8 @@ def build_create_table_sql(
         raise ValueError("Cannot create a table with no columns.")
 
     tbl = _quote(table, target_db_type)
+    if schema:
+        tbl = f"{_quote(schema, target_db_type)}.{tbl}"
     pk_cols = [c for c in columns if c.primary_key]
 
     lines: list[str] = []

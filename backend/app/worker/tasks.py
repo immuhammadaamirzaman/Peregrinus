@@ -32,12 +32,22 @@ from app.models.migration_table import MigrationTable
 from app.models.user import User
 from app.services import connection_service, ddl_generator, schema_discovery, yaml_generator
 from app.services.schema_discovery import ResolvedConnection
-from app.services.yaml_generator import SOURCE_ENV, TARGET_ENV, TablePlan, build_dsn
+from app.services.yaml_generator import (
+    SOURCE_ENV,
+    TARGET_ENV,
+    WRITE_GAVE_UP_MESSAGE,
+    TablePlan,
+    build_dsn,
+    engine_env_value,
+)
 from app.worker.celery_app import celery_app
 
 # Poll for cancellation on this wall-clock interval (seconds), independent of
 # how many log lines the engine emits.
 CANCEL_CHECK_SECONDS = 2.0
+# The engine retries a failing connection (wrong password, missing table or
+# column, unreachable host) forever. Give up once it has been failing this long.
+CONNECT_GRACE_SECONDS = 30.0
 MAX_LOG_MESSAGE = 4000
 
 
@@ -173,7 +183,12 @@ def _ensure_target_table(
         c.name: c for c in schema_discovery.list_columns(source_rc, table.source_table)
     }
     target_defs = ddl_generator.plan_target_columns(field_pairs, source_columns, source_rc.db_type)
-    ddl = ddl_generator.build_create_table_sql(target_rc.db_type, table.target_table, target_defs)
+    ddl = ddl_generator.build_create_table_sql(
+        target_rc.db_type,
+        table.target_table,
+        target_defs,
+        schema=schema_discovery.table_schema(target_rc),
+    )
     schema_discovery.execute_ddl(target_rc, ddl)
     _log(
         db, migration.id, LogLevel.INFO,
@@ -228,6 +243,8 @@ def _run_table(
         batch_size=int(migration.options.get("batch_size", 1000)),
         max_in_flight=int(migration.options.get("max_in_flight", 64)),
         on_conflict=str(migration.options.get("on_conflict", "error")),
+        source_schema=schema_discovery.table_schema(source_rc),
+        target_schema=schema_discovery.table_schema(target_rc),
     )
     config_yaml = yaml_generator.render_yaml(plan)
 
@@ -264,7 +281,10 @@ def _stream_engine(
 
     A reader thread feeds stdout into a queue so the main loop can poll for
     cancellation on a wall-clock interval, independent of how chatty the engine
-    is. Returns (returncode, last_error). ``last_error`` prefers an ERROR-level
+    is. The same loop stops an engine that cannot (re)connect within
+    ``CONNECT_GRACE_SECONDS``, which it would otherwise retry forever.
+
+    Returns (returncode, last_error). ``last_error`` prefers an ERROR-level
     line but falls back to the last non-empty line so non-JSON fatal output
     (e.g. a Go panic or config error) is still surfaced.
     """
@@ -274,6 +294,10 @@ def _stream_engine(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # The engine writes UTF-8. With the Windows default (cp1252) one
+        # unmappable character kills the reader thread and the job hangs.
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
     )
     assert proc.stdout is not None
@@ -293,6 +317,7 @@ def _stream_engine(
     last_error: str | None = None
     last_line: str | None = None
     last_cancel_check = time.monotonic()
+    connect_failing_since: dict[str, float] = {}  # engine component → first failure
 
     try:
         while True:
@@ -306,9 +331,13 @@ def _stream_engine(
                 line = raw.rstrip("\n")
                 if line:
                     last_line = line
-                    level, message = _parse_log_line(line)
-                    if level == LogLevel.ERROR:
+                    level, message, component = _parse_log_line(line)
+                    if level == LogLevel.ERROR and message != WRITE_GAVE_UP_MESSAGE:
                         last_error = message
+                    if message.startswith("Failed to connect"):
+                        connect_failing_since.setdefault(component, time.monotonic())
+                    elif message.endswith("is now active"):
+                        connect_failing_since.pop(component, None)
                     _log(db, migration_id, level, message)
 
             now = time.monotonic()
@@ -321,6 +350,11 @@ def _stream_engine(
                     except subprocess.TimeoutExpired:
                         proc.kill()
                     raise _MigrationCancelled()
+
+            if any(now - t >= CONNECT_GRACE_SECONDS for t in connect_failing_since.values()):
+                proc.kill()
+                proc.wait()
+                return proc.returncode or 1, last_error
 
         proc.wait()
         return proc.returncode, last_error or last_line
@@ -335,12 +369,12 @@ def _stream_engine(
         reader.join(timeout=5)
 
 
-def _parse_log_line(line: str) -> tuple[LogLevel, str]:
-    """Parse a Benthos JSON log line into (level, message)."""
+def _parse_log_line(line: str) -> tuple[LogLevel, str, str]:
+    """Parse a Benthos JSON log line into (level, message, component path)."""
     try:
         data: dict[str, Any] = json.loads(line)
     except json.JSONDecodeError:
-        return LogLevel.INFO, line
+        return LogLevel.INFO, line, ""
     raw_level = str(data.get("level", "info")).lower()
     level = {
         "trace": LogLevel.DEBUG,
@@ -352,7 +386,7 @@ def _parse_log_line(line: str) -> tuple[LogLevel, str]:
         "fatal": LogLevel.ERROR,
     }.get(raw_level, LogLevel.INFO)
     message = data.get("msg") or data.get("message") or line
-    return level, str(message)
+    return level, str(message), str(data.get("path", ""))
 
 
 # ── the task ─────────────────────────────────────────────────────
@@ -379,6 +413,11 @@ def run_migration(self, migration_id_str: str) -> str:
             binary = _resolve_binary()
             source_rc = connection_service.resolve_connection(migration.source_connection)
             target_rc = connection_service.resolve_connection(migration.target_connection)
+            # Inside the try: this resolves both hosts and can raise.
+            env: dict[str, str] = {
+                SOURCE_ENV: engine_env_value(build_dsn(source_rc)),
+                TARGET_ENV: engine_env_value(build_dsn(target_rc)),
+            }
         except Exception as exc:
             migration.status = MigrationStatus.FAILED
             migration.error_message = str(exc)
@@ -391,7 +430,6 @@ def run_migration(self, migration_id_str: str) -> str:
         # OS essentials a subprocess needs — instead of os.environ.copy(), so
         # application secrets (ENCRYPTION_KEY, JWT_SECRET_KEY, POSTGRES_PASSWORD,
         # …) are never exposed to the Redpanda Connect process.
-        env: dict[str, str] = {SOURCE_ENV: build_dsn(source_rc), TARGET_ENV: build_dsn(target_rc)}
         for key in ("PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "LANG", "TZ"):
             if (val := os.environ.get(key)) is not None:
                 env[key] = val
@@ -417,6 +455,11 @@ def run_migration(self, migration_id_str: str) -> str:
             _log(db, migration_id, LogLevel.WARN, "Migration cancelled by user.")
             return "cancelled"
         except Exception as exc:
+            # A failure while preparing a table leaves it RUNNING; close it too.
+            for table in ordered:
+                if table.status == TableStatus.RUNNING:
+                    table.status = TableStatus.FAILED
+                    table.error_message = str(exc)
             migration.status = MigrationStatus.FAILED
             migration.error_message = str(exc)
             migration.finished_at = _now()

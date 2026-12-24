@@ -65,6 +65,18 @@ class InvalidStateError(AppError):
     detail = "The resource is not in a valid state for this operation."
 
 
+class InvalidResetLinkError(AppError):
+    status_code = status.HTTP_400_BAD_REQUEST
+    code = "invalid_reset_link"
+    detail = "This reset link is invalid, already used or expired. Please ask for a new one."
+
+
+class EmailNotConfiguredError(AppError):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "email_not_configured"
+    detail = "This server can't send email. Please ask an administrator for a reset link."
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:

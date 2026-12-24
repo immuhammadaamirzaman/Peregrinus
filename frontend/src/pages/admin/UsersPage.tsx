@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Check, ShieldX, Trash2, UserCog, Ban, RotateCcw } from 'lucide-react'
+import { Check, KeyRound, ShieldX, Trash2, UserCog, Ban, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAuth } from '@/auth/AuthContext'
 import {
+  useCreateResetLink,
   useDeleteUser,
   useSetUserRole,
   useSetUserStatus,
@@ -20,14 +21,20 @@ import { ErrorState } from '@/components/ui/ErrorState'
 import { PageLoader } from '@/components/ui/Spinner'
 import { Select } from '@/components/ui/Select'
 import { Table, Tbody, Td, Th, Thead, Tr } from '@/components/ui/Table'
-import type { Role, UserRead, UserStatus } from '@/types/api'
+import { ResetLinkModal } from '@/pages/admin/ResetLinkModal'
+import type { PasswordResetLink, Role, UserRead, UserStatus } from '@/types/api'
 
 export function UsersPage() {
   const { user: me } = useAuth()
   const { data, isLoading, isError, error, refetch } = useUsers()
   const setRole = useSetUserRole()
   const setStatus = useSetUserStatus()
+  const createResetLink = useCreateResetLink()
   const del = useDeleteUser()
+  const [resetLink, setResetLink] = useState<{
+    email: string
+    link: PasswordResetLink
+  } | null>(null)
   const [deleting, setDeleting] = useState<UserRead | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -48,6 +55,17 @@ export function UsersPage() {
     try {
       await setRole.mutateAsync({ id: u.id, role })
       toast.success(`${u.email} is now ${role}`)
+    } catch (err) {
+      toast.error(getApiErrorMessage(err))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function showResetLink(u: UserRead) {
+    setBusyId(u.id)
+    try {
+      setResetLink({ email: u.email, link: await createResetLink.mutateAsync(u.id) })
     } catch (err) {
       toast.error(getApiErrorMessage(err))
     } finally {
@@ -118,7 +136,7 @@ export function UsersPage() {
                         value={u.role}
                         disabled={isSelf || busy}
                         onChange={(e) => changeRole(u, e.target.value as Role)}
-                        className="h-9 w-28 text-xs"
+                        className="h-9 w-24 text-xs"
                         aria-label={`Role for ${u.email}`}
                       >
                         <option value="admin">Admin</option>
@@ -160,15 +178,28 @@ export function UsersPage() {
                             </>
                           )}
                           {u.status === 'approved' && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              loading={busy}
-                              onClick={() => changeStatus(u, 'disabled')}
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                              Disable
-                            </Button>
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={busy}
+                                onClick={() => changeStatus(u, 'disabled')}
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                                Disable
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="px-1.5"
+                                disabled={busy}
+                                onClick={() => showResetLink(u)}
+                                aria-label={`Create a password reset link for ${u.email}`}
+                                title="Create a password reset link"
+                              >
+                                <KeyRound className="h-3.5 w-3.5" />
+                              </Button>
+                            </>
                           )}
                           {(u.status === 'disabled' || u.status === 'rejected') && (
                             <Button
@@ -185,6 +216,7 @@ export function UsersPage() {
                           <Button
                             size="sm"
                             variant="ghostDanger"
+                            className="px-1.5"
                             onClick={() => setDeleting(u)}
                             aria-label={`Delete ${u.email}`}
                           >
@@ -207,6 +239,10 @@ export function UsersPage() {
             </Tbody>
           </Table>
         </Card>
+      )}
+
+      {resetLink && (
+        <ResetLinkModal {...resetLink} onClose={() => setResetLink(null)} />
       )}
 
       <ConfirmDialog

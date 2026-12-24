@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.deps import get_current_user, require_writer
 from app.core.ratelimit import limiter
-from app.database import get_db
+from app.database import DbSession
 from app.models.user import User
 from app.schemas.connection import (
     ConnectionCreate,
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/connections", tags=["connections"])
 @router.post("", response_model=ConnectionRead, status_code=status.HTTP_201_CREATED)
 async def create_connection(
     data: ConnectionCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     return await connection_service.create_connection(db, data, user)
@@ -37,7 +37,7 @@ async def create_connection(
 
 @router.get("", response_model=list[ConnectionRead])
 async def list_connections(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return list(await connection_service.list_connections(db, user))
@@ -57,7 +57,7 @@ async def test_config(
 @router.get("/{conn_id}", response_model=ConnectionRead)
 async def get_connection(
     conn_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return await connection_service.get_readable(db, conn_id, user)
@@ -67,7 +67,7 @@ async def get_connection(
 async def update_connection(
     conn_id: uuid.UUID,
     data: ConnectionUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     return await connection_service.update_connection(db, conn_id, data, user)
@@ -76,7 +76,7 @@ async def update_connection(
 @router.delete("/{conn_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_connection(
     conn_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     await connection_service.delete_connection(db, conn_id, user)
@@ -87,7 +87,7 @@ async def delete_connection(
 async def test_existing(
     request: Request,
     conn_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return await connection_service.test_existing(db, conn_id, user)
@@ -96,7 +96,7 @@ async def test_existing(
 @router.get("/{conn_id}/tables", response_model=TableList)
 async def list_tables(
     conn_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return await connection_service.discover_tables(db, conn_id, user)
@@ -106,7 +106,7 @@ async def list_tables(
 async def list_columns(
     conn_id: uuid.UUID,
     table: str = Query(..., min_length=1, description="Table or collection name"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return await connection_service.discover_columns(db, conn_id, user, table)

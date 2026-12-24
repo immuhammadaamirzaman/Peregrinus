@@ -18,7 +18,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.config import settings
 from app.core.deps import get_current_user
-from app.database import AsyncSessionLocal, get_db
+from app.database import AsyncSessionLocal, DbSession
 from app.models.enums import TERMINAL_STATUSES
 from app.models.migration import Migration
 from app.models.migration_log import MigrationLog
@@ -59,7 +59,7 @@ async def _fetch_progress(migration_id: uuid.UUID):
 async def stream_migration(
     migration_id: uuid.UUID,
     request: Request,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ) -> EventSourceResponse:
     global _active_streams

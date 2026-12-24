@@ -1,5 +1,5 @@
 import { api } from '@/lib/api'
-import type { Role, UserRead, UserStatus } from '@/types/api'
+import type { PasswordResetLink, Role, UserRead, UserStatus } from '@/types/api'
 
 export const usersApi = {
   async list(): Promise<UserRead[]> {
@@ -19,6 +19,13 @@ export const usersApi = {
 
   async setStatus(id: string, status: UserStatus): Promise<UserRead> {
     const { data } = await api.patch<UserRead>(`/users/${id}/status`, { status })
+    return data
+  },
+
+  async createResetLink(id: string): Promise<PasswordResetLink> {
+    const { data } = await api.post<PasswordResetLink>(
+      `/users/${id}/password-reset-link`,
+    )
     return data
   },
 

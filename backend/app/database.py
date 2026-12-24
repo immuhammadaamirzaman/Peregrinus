@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Generator
 from contextlib import contextmanager
 
+from fastapi import Depends
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -72,6 +73,13 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         except Exception:
             await session.rollback()
             raise
+
+
+# Declare sessions as ``db: AsyncSession = DbSession``, never a bare
+# ``Depends(get_db)``. FastAPI's default scope runs the commit *after* the
+# response is sent, so a failed commit would still have told the client it
+# succeeded. ``scope="function"`` commits first.
+DbSession = Depends(get_db, scope="function")
 
 
 # ── Sync context helper (Celery tasks) ──────────────────────────

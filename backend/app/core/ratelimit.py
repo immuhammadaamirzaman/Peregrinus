@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from limits import parse
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -20,6 +21,12 @@ limiter = Limiter(
     key_func=get_remote_address,
     storage_uri=settings.rate_limit_storage_uri,
 )
+
+
+def allow_reset_email(email: str) -> bool:
+    """Count a reset email against its *recipient*, whoever is asking."""
+    limit = parse(settings.rate_limit_reset_email)
+    return limiter.limiter.hit(limit, "reset-email", email)
 
 
 async def rate_limit_exceeded_handler(

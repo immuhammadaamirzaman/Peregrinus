@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.deps import get_current_user, require_writer
 from app.core.ratelimit import limiter
-from app.database import get_db
+from app.database import DbSession
 from app.models.user import User
 from app.schemas.migration import (
     MigrationCreate,
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/migrations", tags=["migrations"])
 @router.post("", response_model=MigrationDetail, status_code=status.HTTP_201_CREATED)
 async def create_migration(
     data: MigrationCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     return await migration_service.create_migration(db, data, user)
@@ -35,7 +35,7 @@ async def create_migration(
 
 @router.get("", response_model=list[MigrationRead])
 async def list_migrations(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return list(await migration_service.list_migrations(db, user))
@@ -44,7 +44,7 @@ async def list_migrations(
 @router.get("/{migration_id}", response_model=MigrationDetail)
 async def get_migration(
     migration_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return await migration_service.get_readable(db, migration_id, user)
@@ -54,7 +54,7 @@ async def get_migration(
 async def update_migration(
     migration_id: uuid.UUID,
     data: MigrationUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     return await migration_service.update_migration(db, migration_id, data, user)
@@ -63,7 +63,7 @@ async def update_migration(
 @router.delete("/{migration_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_migration(
     migration_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     await migration_service.delete_migration(db, migration_id, user)
@@ -74,7 +74,7 @@ async def delete_migration(
 async def start_migration(
     request: Request,
     migration_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     return await migration_service.start_migration(db, migration_id, user)
@@ -83,7 +83,7 @@ async def start_migration(
 @router.post("/{migration_id}/cancel", response_model=MigrationDetail)
 async def cancel_migration(
     migration_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(require_writer),
 ):
     return await migration_service.cancel_migration(db, migration_id, user)
@@ -94,7 +94,7 @@ async def get_logs(
     migration_id: uuid.UUID,
     after_id: int = Query(0, ge=0, description="Return logs with id greater than this"),
     limit: int = Query(200, ge=1, le=1000),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = DbSession,
     user: User = Depends(get_current_user),
 ):
     return list(

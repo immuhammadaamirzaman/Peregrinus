@@ -14,16 +14,16 @@ import './index.css'
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <ThemeProvider>
-        <BrowserRouter>
-          <QueryClientProvider client={queryClient}>
-            <AuthProvider>
+      <BrowserRouter>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <ThemeProvider>
               <App />
               <Toaster richColors position="top-right" closeButton />
-            </AuthProvider>
-          </QueryClientProvider>
-        </BrowserRouter>
-      </ThemeProvider>
+            </ThemeProvider>
+          </AuthProvider>
+        </QueryClientProvider>
+      </BrowserRouter>
     </ErrorBoundary>
   </StrictMode>,
 )
