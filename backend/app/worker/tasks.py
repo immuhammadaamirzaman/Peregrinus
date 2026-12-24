@@ -16,14 +16,18 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from psycopg2.errors import LockNotAvailable
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
 
 from app.config import settings
-from app.database import SyncSessionLocal
+from app.database import SyncSessionLocal, sync_engine
 from app.models.enums import DBType, LogLevel, MigrationStatus, Role, TableStatus, UserStatus
 from app.models.migration import Migration
 from app.models.migration_checkpoint import MigrationCheckpoint
@@ -49,6 +53,9 @@ CANCEL_CHECK_SECONDS = 2.0
 # column, unreachable host) forever. Give up once it has been failing this long.
 CONNECT_GRACE_SECONDS = 30.0
 MAX_LOG_MESSAGE = 4000
+# How long to wait for another worker to let go of a job. Covers a restart right
+# after a cancel, while the first worker is still stopping its engine.
+JOB_LOCK_WAIT_SECONDS = 15
 
 
 class _MigrationCancelled(Exception):
@@ -390,9 +397,40 @@ def _parse_log_line(line: str) -> tuple[LogLevel, str, str]:
 
 
 # ── the task ─────────────────────────────────────────────────────
+@contextmanager
+def _job_lock(migration_id: uuid.UUID) -> Iterator[bool]:
+    """Yield whether this worker may run the job: ``False`` if another one is.
+
+    A job can reach two workers (started twice, or redelivered by Redis when it
+    runs longer than the visibility timeout), and both would copy every row.
+    The lock belongs to its own connection, so Postgres frees it even if this
+    process dies, and a redelivered job can then resume.
+    """
+    with sync_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.detach()  # really close it afterwards, rather than return it to the pool
+        conn.execute(text(f"SET lock_timeout = '{JOB_LOCK_WAIT_SECONDS}s'"))
+        key = func.hashtextextended(str(migration_id), 0)
+        try:
+            conn.execute(select(func.pg_advisory_lock(key)))
+        except OperationalError as exc:
+            if not isinstance(exc.orig, LockNotAvailable):
+                raise
+            acquired = False
+        else:
+            acquired = True
+        yield acquired
+
+
 @celery_app.task(bind=True, acks_late=True, max_retries=0, name="datamovers.run_migration")
 def run_migration(self, migration_id_str: str) -> str:
     migration_id = uuid.UUID(migration_id_str)
+    with _job_lock(migration_id) as acquired:
+        if not acquired:
+            return "skipped (already running)"
+        return _run_job(migration_id, self.request.id)
+
+
+def _run_job(migration_id: uuid.UUID, task_id: str | None) -> str:
     db = SyncSessionLocal()
     try:
         migration = db.get(Migration, migration_id)
@@ -404,7 +442,7 @@ def run_migration(self, migration_id_str: str) -> str:
 
         migration.status = MigrationStatus.RUNNING
         migration.started_at = migration.started_at or _now()
-        migration.celery_task_id = self.request.id
+        migration.celery_task_id = task_id
         migration.error_message = None
         db.commit()
 

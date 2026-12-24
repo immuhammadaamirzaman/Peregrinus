@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, false
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,7 +23,7 @@ class RefreshToken(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "refresh_tokens"
 
     # The JWT ``jti`` (hex). Unique so a token can be looked up / revoked.
-    jti: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    jti: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -37,7 +37,9 @@ class RefreshToken(UUIDMixin, TimestampMixin, Base):
     family_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
 
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    revoked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    revoked: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<RefreshToken jti={self.jti[:8]}… user={self.user_id} revoked={self.revoked}>"

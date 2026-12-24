@@ -83,6 +83,7 @@ class Setup(unittest.TestCase):
         )
         db = mock.Mock(get=mock.Mock(return_value=migration))
         with (
+            mock.patch.object(tasks, "_job_lock", return_value=contextlib.nullcontext(True)),
             mock.patch.object(tasks, "SyncSessionLocal", return_value=db),
             mock.patch.object(tasks, "_authorize_execution"),
             mock.patch.object(tasks, "_resolve_binary"),

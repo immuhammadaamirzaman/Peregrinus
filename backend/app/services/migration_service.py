@@ -156,6 +156,9 @@ async def delete_migration(db: AsyncSession, migration_id: uuid.UUID, user: User
 
 # ── Lifecycle ────────────────────────────────────────────────────
 async def start_migration(db: AsyncSession, migration_id: uuid.UUID, user: User) -> Migration:
+    # Locked until the new status is committed, so that of two simultaneous
+    # requests only the first finds the job startable.
+    await db.execute(select(Migration.id).where(Migration.id == migration_id).with_for_update())
     m = await get_writable(db, migration_id, user)
     if m.status not in STARTABLE_STATUSES:
         raise InvalidStateError(

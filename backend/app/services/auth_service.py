@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -68,7 +68,15 @@ async def _issue_session(
     """Persist a new refresh-token session and mint the token pair bound to it."""
     jti = uuid.uuid4().hex
     family = family_id or uuid.uuid4()
-    expires_at = datetime.now(timezone.utc) + refresh_token_lifetime()
+    now = datetime.now(timezone.utc)
+    expires_at = now + refresh_token_lifetime()
+    # Every page load adds a row, so clear out the user's expired ones. Revoked
+    # ones stay until they expire: seeing one again is how theft is detected.
+    await db.execute(
+        delete(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.expires_at < now)
+        .execution_options(synchronize_session=False)
+    )
     db.add(
         RefreshToken(jti=jti, user_id=user.id, family_id=family, expires_at=expires_at)
     )
@@ -102,7 +110,6 @@ async def register(db: AsyncSession, data: RegisterRequest) -> User:
 async def authenticate(db: AsyncSession, email: str, password: str) -> IssuedTokens:
     """Verify credentials + approval status, then open a new session."""
     user = await get_user_by_email(db, email)
-    # Verify off the event loop (bcrypt is CPU-bound, ~100-300ms).
     password_ok = await run_in_threadpool(
         verify_password, password, user.hashed_password if user else None
     )

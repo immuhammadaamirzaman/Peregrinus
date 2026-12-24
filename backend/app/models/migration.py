@@ -28,10 +28,16 @@ class Migration(UUIDMixin, TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     source_connection_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("connections.id", ondelete="RESTRICT"), nullable=False
+        UUID(as_uuid=True),
+        ForeignKey("connections.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
     )
     target_connection_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("connections.id", ondelete="RESTRICT"), nullable=False
+        UUID(as_uuid=True),
+        ForeignKey("connections.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
     )
 
     status: Mapped[MigrationStatus] = mapped_column(
@@ -70,16 +76,19 @@ class Migration(UUIDMixin, TimestampMixin, Base):
     target_connection: Mapped["Connection"] = relationship(
         foreign_keys=[target_connection_id]
     )
+    # passive_deletes: the database deletes the children (ON DELETE CASCADE)
+    # instead of every log line being loaded and deleted one by one.
     tables: Mapped[list["MigrationTable"]] = relationship(
         back_populates="migration",
         cascade="all, delete-orphan",
+        passive_deletes=True,
         order_by="MigrationTable.order_index",
     )
     logs: Mapped[list["MigrationLog"]] = relationship(
-        back_populates="migration", cascade="all, delete-orphan"
+        back_populates="migration", cascade="all, delete-orphan", passive_deletes=True
     )
     checkpoints: Mapped[list["MigrationCheckpoint"]] = relationship(
-        back_populates="migration", cascade="all, delete-orphan"
+        back_populates="migration", cascade="all, delete-orphan", passive_deletes=True
     )
 
     def __repr__(self) -> str:  # pragma: no cover

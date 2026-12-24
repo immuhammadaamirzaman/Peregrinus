@@ -56,6 +56,17 @@ copy .env.example .env
 .\.venv\Scripts\celery.exe -A app.worker.celery_app worker --pool=solo --loglevel=info
 ```
 
+### Changing the database
+
+The whole schema lives in one file, `alembic/versions/0001_initial_schema.py`.
+After editing it, or if Alembic says `Can't locate revision`, run it again on
+every existing database. This keeps all data:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic stamp --purge base
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
 ### Tests
 
 No database, Redis or engine binary needed:
@@ -78,6 +89,13 @@ app under *Settings → Password*.
 * **Change** — *Settings → Password* (`POST /api/v1/auth/change-password`).
 * **Forgot, by email** — *Forgot password?* on the sign-in page. Needs
   `SMTP_HOST`, `MAIL_FROM` and `FRONTEND_URL` in `.env`; see `.env.example`.
+  Nothing arrives? Check that the account exists and is approved, then test the
+  settings on their own:
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m scripts.send_test_email you@example.com
+  ```
+
 * **Forgot, without email** — an admin opens *Users*, clicks the key icon next to
   the account and passes the link on.
 * **No admin can sign in** — on the server, from `backend/`:

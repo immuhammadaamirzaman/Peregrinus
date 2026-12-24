@@ -33,11 +33,13 @@ def enum_column(enum_cls: type[StrEnum], **kwargs: Any) -> SAEnum:
     Uses ``native_enum=False`` (VARCHAR + CHECK constraint) so adding new
     enum members never requires a Postgres ``ALTER TYPE`` migration, and
     persists the member *value* (e.g. ``"admin"``) rather than its name.
-    The ``name`` feeds the ``ck`` naming convention above.
+    The ``name`` feeds the ``ck`` naming convention above. The CHECK itself is
+    listed in ``ENUM_COLUMNS`` in the Alembic file.
     """
     return SAEnum(
         enum_cls,
         native_enum=False,
+        create_constraint=True,
         length=32,
         name=enum_cls.__name__.lower(),
         values_callable=lambda e: [member.value for member in e],

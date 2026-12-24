@@ -43,10 +43,23 @@ def send_password_changed(to: str) -> None:
     )
 
 
+def send_test(to: str) -> None:
+    """Send a test message, raising if the mail server refuses it."""
+    subject = f"{settings.app_name} test email"
+    _deliver(_message(to, subject, f"Email from {settings.app_name} is working."))
+
+
 def _send(to: str, subject: str, body: str, *, link: str | None = None) -> None:
     """Send one message. Failures are logged: the request has already been answered."""
     if not settings.email_configured:
         return
+    try:
+        _deliver(_message(to, subject, body, link))
+    except OSError as exc:  # includes every smtplib error
+        logger.error("Could not send %r to %s: %s", subject, to, exc)
+
+
+def _message(to: str, subject: str, body: str, link: str | None = None) -> EmailMessage:
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = settings.mail_from
@@ -60,14 +73,14 @@ def _send(to: str, subject: str, body: str, *, link: str | None = None) -> None:
             escape(link), f'<a href="{escape(link)}">Choose a new password</a>'
         )
         message.add_alternative(html.replace("\n", "<br>\n"), subtype="html")
+    return message
 
-    try:
-        with _connect() as client:
-            if settings.smtp_username:
-                client.login(settings.smtp_username, settings.smtp_password)
-            client.send_message(message)
-    except OSError as exc:  # includes every smtplib error
-        logger.error("Could not send %r to %s: %s", subject, to, exc)
+
+def _deliver(message: EmailMessage) -> None:
+    with _connect() as client:
+        if settings.smtp_username:
+            client.login(settings.smtp_username, settings.smtp_password)
+        client.send_message(message)
 
 
 @lru_cache

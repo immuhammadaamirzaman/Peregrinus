@@ -35,6 +35,8 @@ class FakeSession:
         return self.refresh_token if entity is RefreshToken else self.user
 
     async def execute(self, statement):
+        if statement.is_delete:  # clearing out expired refresh tokens
+            return None
         # The only lookup by email: honour the address it asks for.
         email = statement.compile().params["email_1"]
         found = self.user if email == self.user.email else None

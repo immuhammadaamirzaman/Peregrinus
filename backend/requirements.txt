@@ -6,7 +6,7 @@ sse-starlette>=2.1               # Server-Sent Events responses
 
 # ── ORM / migrations ─────────────────────────────────────────────
 SQLAlchemy[asyncio]>=2.0,<2.1
-alembic>=1.13
+alembic>=1.13.3                  # if_not_exists on create_table
 asyncpg>=0.29                    # async Postgres driver (FastAPI)
 psycopg2-binary>=2.9            # sync Postgres driver (Celery, discovery)
 
